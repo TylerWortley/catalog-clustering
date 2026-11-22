@@ -98,7 +98,7 @@ Thresholds and the budget were chosen on val.
 - B-cubed scores each offer and then averages, so one giant cluster can't dominate the score.
 
 **Is the baseline just set too loose?**
-Here is connected components on the same test scores at stricter thresholds:
+Here is connected components on the same test scores at stricter thresholds (`compare_baseline.py`):
 
 | Method | Pair precision | Pair recall | Wrong pairs |
 |---|---|---|---|
@@ -155,6 +155,7 @@ uv run python test_bounded_union_find.py  # tests for the bounded union-find
 uv run python cluster.py                  # ~20 s      -> data/predictions_test.parquet
 uv run python evaluate.py                 # clustering metrics
 uv run python eval_gold.py                # gold-standard pair metrics
+uv run python compare_baseline.py         # connected components at stricter thresholds
 ```
 
 `torch` and `faiss` are kept in separate scripts.
