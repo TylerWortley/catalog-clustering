@@ -3,7 +3,7 @@
 Turn scored pairs into product clusters
 
     1. Pairs with scores >= EDGE_THRESHOLD become edges in a graph
-    2. Bounded union-find cuts graph into small work units
+    2. Bounded union-find groups graph into smaller work units (size capped by budget)
     3. Within each unit, score every pair ANN didn't retrieve (cheap)
     4. Hierarchical agglomerative clustering (HAC) within each unit decides final groups
 
@@ -28,7 +28,7 @@ SCORED_PATH = "data/scored_pairs.parquet"
 L1_PATH = "models/l1.pkl"
 
 SPLIT = "test"
-SCORE = "score"  # score: L1+L2, l1_score: L1
+SCORE = "score"  # score: L1 -> L2 cascade, l1_score: L1
 BASELINE_THRESHOLD = 0.5
 EDGE_THRESHOLD = 0.3
 BUDGET = 3000  # max sum of degrees in one work unit
@@ -60,6 +60,33 @@ def fill_in_scores(unit_members, pair_scores, offers, embeddings):
     print(f"Filled in {len(missing):,} pairs inside work units")
 
 
+def make_units(split, offers, embeddings, pairs):
+    """Work units for one split, with a score for every pair inside each unit (for HAC)"""
+    pairs = pairs[pairs["split"] == split].copy()
+    pairs["score"] = pairs[SCORE]
+    edges = pairs[pairs["score"] >= EDGE_THRESHOLD]
+
+    print(f"{split}: {len(pairs):,} scored pairs, {len(edges):,} edges")
+
+    # degree = number of edges touching the node
+    n_nodes = len(offers)
+    degree = np.bincount(np.concat([edges["left"], edges["right"]]), minlength=n_nodes)
+
+    # work units
+    units = bounded_union_find(n_nodes, edges, degree, BUDGET)
+    rows = np.where(offers["split"] == split)[0]
+    unit_members = make_work_units(rows, units)
+    print(
+        f"{len(unit_members):,} work units, largest has {max(len(m) for m in unit_members)} offers"
+    )
+
+    # ensure pairs skipped by ANN have a score from L1
+    pair_scores = dict(zip(zip(pairs["left"], pairs["right"]), pairs["score"]))
+    fill_in_scores(unit_members, pair_scores, offers, embeddings)
+
+    return pairs, rows, unit_members, pair_scores
+
+
 def cluster_unit(members, pair_scores):
     """Average-linkage HAC inside one work unit. Returns a label per member"""
     k = len(members)
@@ -72,7 +99,7 @@ def cluster_unit(members, pair_scores):
         for j in range(i + 1, k):
             dist[i, j] = dist[j, i] = 1 - pair_scores[(members[i], members[j])]
 
-    # continue merging two closest clusters until theyre too far apart
+    # continue merging two closest clusters by score until below MERGE_THRESHOLD
     tree = linkage(squareform(dist), method="average")
     return fcluster(tree, t=1 - MERGE_THRESHOLD, criterion="distance")
 
@@ -81,33 +108,14 @@ def main():
     offers = pd.read_parquet(OFFERS_PATH)
     embeddings = np.load(EMBEDDINGS_PATH)
     pairs = pd.read_parquet(SCORED_PATH)
-    pairs = pairs[pairs["split"] == SPLIT].copy()
-    pairs["score"] = pairs[SCORE]
-    edges = pairs[pairs["score"] >= EDGE_THRESHOLD]
-
-    print(f"{SPLIT}: {len(pairs):,} scored pairs, {len(edges):,} edges")
-
-    # degree = number of edges touching each node
-    n_nodes = len(offers)
-    degree = np.bincount(
-        np.concatenate([edges["left"], edges["right"]]), minlength=n_nodes
+    pairs, rows, unit_members, pair_scores = make_units(
+        SPLIT, offers, embeddings, pairs
     )
 
     # baseline: everything above threshold connected (no budget)
+    n_nodes = len(offers)
     baseline_edges = pairs[pairs["score"] >= BASELINE_THRESHOLD]
-    baseline = bounded_union_find(n_nodes, baseline_edges, degree, np.inf)
-
-    # work units (budget)
-    units = bounded_union_find(n_nodes, edges, degree, BUDGET)
-    rows = np.where(offers["split"] == SPLIT)[0]
-    unit_members = make_work_units(rows, units)
-    print(
-        f"{len(unit_members):,} work units, largest has {max(len(m) for m in unit_members)} offers"
-    )
-
-    # ensure pairs skipped by ANN have a score (L1)
-    pair_scores = dict(zip(zip(pairs["left"], pairs["right"]), pairs["score"]))
-    fill_in_scores(unit_members, pair_scores, offers, embeddings)
+    baseline = bounded_union_find(n_nodes, baseline_edges, np.zeros(n_nodes), np.inf)
 
     # Hierarchical Agglomerative Clustering (HAC) within each work unit
     cluster_ids = {}
