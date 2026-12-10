@@ -23,11 +23,11 @@ from train_l2 import (
     score_pairs,
 )
 
-LOW, HIGH = 0.05, 0.95  # L2 uses L1 scores within this range
+LOW, HIGH = 0.05, 0.95  # L2 rescores L1 scores within this range
 
 
 def load_l2(device):
-    """Load fine-tuned cross-encoded saved by train_l2.py"""
+    """Load fine-tuned cross-encoder saved by train_l2.py"""
     tokenizer = AutoTokenizer.from_pretrained(MODEL_DIR)
     model = AutoModelForSequenceClassification.from_pretrained(MODEL_DIR).to(device)
     return model, tokenizer
